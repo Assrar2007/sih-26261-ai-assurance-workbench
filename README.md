@@ -29,6 +29,17 @@ Open `http://127.0.0.1:8000`.
 
 The SQLite database is at `data/demo.db`. Uploaded files are in `private_uploads/`, outside static/public paths. Reset the demo by stopping the server and deleting `data/demo.db` and `private_uploads/`; restart to reseed.
 
+## Deploy to Render
+
+This repository includes a Render Blueprint in `render.yaml`.
+
+1. In Render, choose **New → Blueprint** and connect `Assrar2007/sih-26261-ai-assurance-workbench`.
+2. Select the `main` branch and leave the Blueprint path as `render.yaml`.
+3. Review the `sih-26261-ai-assurance-workbench` web service and click **Apply**.
+4. After deployment, open the service URL shown in Render.
+
+The included configuration uses Render's free web-service plan. Its local SQLite database and uploaded files are ephemeral and can be lost when the service restarts or redeploys. This is suitable for a temporary synthetic demo, not durable or production storage; use persistent storage and a managed database for lasting deployments.
+
 ## Architecture
 
 ```text
