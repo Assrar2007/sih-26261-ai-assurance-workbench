@@ -12,6 +12,7 @@ function h(tag, attrs, ...kids) {
     if (v === null || v === undefined || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else if (k === "class") el.className = v;
+    else if (k === "style") el.style.cssText = v; // CSSOM, allowed by the CSP (inline style attributes are not)
     else el.setAttribute(k, v === true ? "" : v);
   }
   for (const kid of kids.flat()) {
@@ -110,7 +111,7 @@ async function dashboard() {
   const create = role() === "viewer" ? null : newCaseForm();
   render(
     h("div", { class: "card" },
-      h("h2", {}, "Cases"),
+      h("h2", {}, "Case queue"),
       h("div", { class: "filters" },
         h("input", { placeholder: "Search ID or institution", value: filters.q, oninput: (e) => { filters.q = e.target.value; draw(); } }),
         h("select", { onchange: (e) => { filters.status = e.target.value; draw(); } },
@@ -157,7 +158,7 @@ async function caseView(id) {
   render(h("div", { class: "state" }, "Loading case…"));
   let d;
   try { d = await api(`/api/cases/${encodeURIComponent(id)}`); } catch (e) {
-    return render(h("div", { class: "card state err" }, `Could not load case: ${e.message}`), h("a", { href: "#/" }, "← back"));
+    return render(h("div", { class: "card state err" }, `Could not load case: ${e.message}`), h("a", { href: "#/cases" }, "← back"));
   }
   const c = d.case;
   const act = (label, fn, opts = {}) => h("button", { class: opts.ghost ? "ghost" : "", disabled: role() === "viewer", onclick: async () => {
@@ -167,7 +168,7 @@ async function caseView(id) {
   const tabs = ["findings", "documents", "checklist", "verification", "audit", "report"];
   const body = { findings: findingsTab, documents: documentsTab, checklist: checklistTab, verification: verificationTab, audit: auditTab, report: reportTab }[tab](d, id);
   render(
-    h("p", {}, h("a", { href: "#/" }, "← All cases")),
+    h("p", { class: "crumb" }, h("a", { href: "#/cases" }, "← Case queue")),
     h("div", { class: "card" },
       h("h2", {}, `${c.id} · ${c.institution_label} `, h("span", { class: "syn" }, "synthetic")),
       h("div", { class: "grid" },
@@ -184,8 +185,34 @@ async function caseView(id) {
             act("Run mock issuer verification", () => api(`/api/cases/${id}/verify`, { method: "POST" }), { ghost: true })),
           h("p", { class: "small muted" }, `${open} finding(s) awaiting review. Verification uses a SYNTHETIC mock registry; no real authority is contacted.`),
           role() === "viewer" ? h("p", { class: "small err" }, "Viewer role: read-only (enforced by the server).") : recordReviewForm(id)))),
+    lifecycle(d),
     h("div", { class: "tabs" }, ...tabs.map((t) => h("button", { class: t === tab ? "on" : "", onclick: () => { tab = t; caseView(id); } }, t))),
     body);
+}
+
+function lifecycle(d) {
+  const acts = new Set(d.audit.map((a) => a.action));
+  const st = d.case.status;
+  const reviewed = acts.has("review_recorded") || d.findings.some((f) => f.reviewed_by);
+  const steps = [
+    ["Case created", acts.has("case_created")],
+    ["Documents received", d.documents.length > 0],
+    ["Fields extracted", acts.has("fields_extracted")],
+    ["Checks run", acts.has("checks_run")],
+    ["Issuer verification", acts.has("verification_requested")],
+    ["Human review", reviewed],
+  ];
+  const count = (fn) => d.findings.filter(fn).length;
+  const chip = (n, label, cls) => h("div", { class: `chip ${cls}` }, h("b", {}, String(n)), label);
+  return h("div", { class: "card lc" },
+    h("ol", { class: "stepper" }, ...steps.map(([t, done], i) => h("li", { class: done ? "done" : (steps.slice(0, i).every((x) => x[1]) ? "cur" : "") }, h("span", {}, done ? "✓" : String(i + 1)), t))),
+    h("div", { class: "chips" },
+      chip(count((f) => f.outcome === "pass"), "passed", "c-pass"),
+      chip(count((f) => f.outcome === "needs_review"), "need review", "c-review"),
+      chip(count((f) => f.outcome === "fail"), "failed", "c-fail"),
+      chip(count((f) => f.kind === "anomaly"), "anomaly indicators", "c-ind"),
+      chip(count((f) => f.review_status === "open"), "awaiting reviewer action", "c-open"),
+      h("span", { class: "status-tag" }, `Status: ${st.replaceAll("_", " ")}`)));
 }
 
 function recordReviewForm(id) {
@@ -334,19 +361,157 @@ function reportTab(d) {
     h("p", {}, h("button", { class: "ghost", onclick: () => window.print() }, "Print / save as PDF")));
 }
 
+// ---------------- Overview ----------------
+const OUTCOMES = [
+  { key: "pass", label: "Pass", cls: "c-pass", icon: "✓" },
+  { key: "needs_review", label: "Needs review", cls: "c-review", icon: "!" },
+  { key: "fail", label: "Fail", cls: "c-fail", icon: "✕" },
+  { key: "indicator", label: "Anomaly indicator", cls: "c-ind", icon: "◆" },
+];
+const VSTATUS = [
+  ["verified", "c-pass", "✓"], ["mismatch", "c-fail", "✕"], ["expired", "c-fail", "✕"],
+  ["pending", "c-review", "…"], ["source_unavailable", "c-review", "!"], ["manual_review_required", "c-review", "!"],
+];
+const SCENARIOS = [
+  ["CASE-SYN-001", "Complete application", "Every checklist rule passes with cited evidence; three mock verifications agree.", "findings"],
+  ["CASE-SYN-002", "Missing + expired document", "Building plan absent; Fire NOC expired 2024-06-30. Try resolving as reviewer: the server refuses.", "findings"],
+  ["CASE-SYN-003", "Cross-document mismatch", "Land deed names a different entity; trust reg. no differs from the form. Evidence cites both excerpts.", "findings"],
+  ["CASE-SYN-004", "Duplicate document signal", "Land deed is byte-identical to one in CASE-SYN-001. Flagged as an indicator, not an accusation.", "findings"],
+  ["CASE-SYN-005", "Provider & OCR edge cases", "Pending and unavailable authorities, a corrupt scan, a low-confidence field and a low-res photo.", "verification"],
+];
+
+function tooltip() {
+  let t = $("#tip");
+  if (!t) { t = h("div", { id: "tip", role: "tooltip" }); document.body.append(t); }
+  return t;
+}
+function showTip(e, lines) {
+  const t = tooltip();
+  t.replaceChildren(...lines.map((l, i) => h("div", { class: i ? "" : "tip-h" }, l)));
+  t.style.display = "block";
+  const x = Math.min(e.clientX + 14, window.innerWidth - t.offsetWidth - 8);
+  t.style.left = `${x}px`; t.style.top = `${e.clientY + 14}px`;
+}
+const hideTip = () => { const t = $("#tip"); if (t) t.style.display = "none"; };
+
+function legend(items) {
+  return h("div", { class: "legend" }, ...items.map((o) => h("span", {}, h("i", { class: `sw ${o.cls}` }), o.label)));
+}
+
+function caseOutcomeChart(rows) {
+  const max = Math.max(1, ...rows.map((r) => OUTCOMES.reduce((a, o) => a + r[o.key], 0)));
+  const chart = h("div", { class: "hbars" }, ...rows.map((r) => {
+    const total = OUTCOMES.reduce((a, o) => a + r[o.key], 0);
+    const segs = OUTCOMES.filter((o) => r[o.key]).map((o) => h("span", {
+      class: `seg ${o.cls}`, style: `flex:${r[o.key]}`,
+      onmousemove: (e) => showTip(e, [r.id, `${o.label}: ${r[o.key]} of ${total}`]), onmouseleave: hideTip,
+    }));
+    return h("a", { class: "hbar-row", href: `#/case/${r.id}` },
+      h("span", { class: "hbar-label" }, r.id, h("small", {}, r.institution.replace(" [SYNTHETIC]", ""))),
+      h("span", { class: "hbar-track" }, h("span", { class: "hbar-fill", style: `width:${(total / max) * 100}%` }, ...segs)),
+      h("span", { class: "hbar-val" }, `${r.fail + r.needs_review} to act on`));
+  }));
+  const table = h("table", { class: "tview", hidden: true }, h("thead", {}, h("tr", {}, h("th", {}, "Case"), ...OUTCOMES.map((o) => h("th", {}, o.label)))),
+    h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, r.id), ...OUTCOMES.map((o) => h("td", {}, String(r[o.key])))))));
+  const btn = h("button", { class: "sm ghost", onclick: () => { table.hidden = !table.hidden; chart.hidden = !chart.hidden; btn.textContent = table.hidden ? "Table view" : "Chart view"; } }, "Table view");
+  return h("div", {}, h("div", { class: "chart-head" }, legend(OUTCOMES), btn), chart, table);
+}
+
+function verificationChart(v) {
+  const max = Math.max(1, ...Object.values(v));
+  const rows = VSTATUS.filter(([k]) => v[k]);
+  if (!rows.length) return h("p", { class: "muted" }, "No verification has run yet.");
+  return h("div", { class: "vbars" }, ...rows.map(([k, cls, icon]) => h("div", { class: "vrow",
+    onmousemove: (e) => showTip(e, [k.replaceAll("_", " "), `${v[k]} document(s) · mock registry, synthetic`]), onmouseleave: hideTip },
+    h("span", { class: "vlabel" }, h("b", { class: `ico ${cls}` }, icon), k.replaceAll("_", " ")),
+    h("span", { class: "vtrack" }, h("span", { class: `vfill ${cls}`, style: `width:${(v[k] / max) * 100}%` })),
+    h("span", { class: "vval" }, String(v[k])))));
+}
+
+async function overview() {
+  render(h("div", { class: "state" }, "Loading overview…"));
+  let s;
+  try { s = await api("/api/stats"); } catch (e) { return render(h("div", { class: "card state err" }, `Could not load overview. ${e.message}`)); }
+  const kpi = (n, label, sub, cls) => h("div", { class: `kpi ${cls || ""}` }, h("div", { class: "kpi-n" }, String(n)), h("div", { class: "kpi-l" }, label), sub ? h("div", { class: "kpi-s" }, sub) : null);
+  const vtotal = Object.values(s.verification).reduce((a, b) => a + b, 0);
+  const steps = [
+    ["1", "Intake", `${s.documents} files`, "Size, type, magic bytes, parse, SHA-256"],
+    ["2", "Extract", `${s.fields_extracted} fields`, "Text layer → candidate values + page evidence"],
+    ["3", "Rules", `${s.rules_evaluated} results`, "Versioned deterministic checklist"],
+    ["4", "Anomalies", `${s.anomaly_indicators} indicators`, "Duplicates, metadata — never proof"],
+    ["5", "Verify", `${vtotal} requests`, "Mock issuing-authority adapter"],
+    ["6", "Human review", `${s.open_for_review} open`, "Reasoned actions, audited"],
+  ];
+  render(
+    h("section", { class: "hero" },
+      h("div", {},
+        h("div", { class: "eyebrow" }, "SIH26261 · AICTE Regulation Bureau · Smart Automation"),
+        h("h2", {}, "Evidence-linked application validation for authorized reviewers"),
+        h("p", {}, "Checks supporting documents against a versioned checklist, surfaces discrepancies with the exact page and excerpt behind them, and organises human review. It never approves or rejects — that remains with AICTE officials."),
+        h("div", { class: "hero-cta" },
+          h("a", { class: "btn", href: "#/case/CASE-SYN-003" }, "Start guided demo →"),
+          h("a", { class: "btn ghost", href: "#/cases" }, "Open case queue"))),
+      h("div", { class: "hero-badges" },
+        ...[["Advisory only", "No automated approval or rejection"], ["Evidence-linked", "Every finding cites file, page, excerpt"], ["Synthetic data", "No real institutions or records"], ["Audited", "Append-only, hash-chained timeline"]]
+          .map(([a, b]) => h("div", { class: "badge" }, h("strong", {}, a), h("span", {}, b))))),
+    h("div", { class: "kpis" },
+      kpi(s.cases, "Cases in queue", "all synthetic"),
+      kpi(s.documents, "Documents processed", `${s.documents_manual_review} routed to manual review`),
+      kpi(s.fields_extracted, "Fields extracted", `${s.fields_low_confidence} low-confidence · ${s.fields_corrected} corrected`),
+      kpi(s.open_for_review, "Findings awaiting review", "need a reasoned reviewer action", "k-warn"),
+      kpi(s.anomaly_indicators, "Anomaly indicators", "for investigation, not proof", "k-ind"),
+      kpi(s.audit_events, "Audit events", "append-only, hash-chained")),
+    h("div", { class: "card" }, h("h3", { class: "card-t" }, "Processing pipeline"),
+      h("div", { class: "pipeline" }, ...steps.map(([n, t, c, d], i) => h("div", { class: `pstep ${i === 5 ? "human" : ""}` },
+        h("div", { class: "pnum" }, n), h("div", { class: "pt" }, t), h("div", { class: "pc" }, c), h("div", { class: "pd" }, d)))),
+      h("p", { class: "small muted" }, "Steps 1–5 are automated and advisory. Step 6 is where an authorized person decides what happens next.")),
+    h("div", { class: "grid2" },
+      h("div", { class: "card" }, h("h3", { class: "card-t" }, "Check outcomes by case"), h("p", { class: "small muted" }, "Latest run per case. Click a row to open it."), caseOutcomeChart(s.per_case)),
+      h("div", { class: "card" }, h("h3", { class: "card-t" }, "Issuing-authority verification"), h("p", { class: "small muted" }, "Latest result per document from the SYNTHETIC mock registry; no real authority is contacted."), verificationChart(s.verification))),
+    h("div", { class: "card" }, h("h3", { class: "card-t" }, "Guided demo — five scenarios"),
+      h("div", { class: "scenarios" }, ...SCENARIOS.map(([id, t, d, tb], i) => h("a", { class: "scenario", href: `#/case/${id}`, onclick: () => { tab = tb; } },
+        h("div", { class: "snum" }, String(i + 1)), h("div", { class: "st" }, t), h("div", { class: "sd" }, d), h("div", { class: "sid" }, `${id} →`))))),
+    h("div", { class: "grid2" },
+      h("div", { class: "card" }, h("h3", { class: "card-t" }, "Implemented in this prototype"), h("ul", { class: "ticks" }, ...[
+        "Safe upload intake: type, magic bytes, size, parse, encryption & active-content checks",
+        "PDF text-layer extraction with confidence, page, excerpt and position",
+        "Versioned, configurable rules with visible source and version",
+        "Completeness, format, expiry and cross-document consistency checks",
+        "Duplicate-file and reused-reference indicators kept apart from compliance",
+        "Server-side roles; reasons required; high-severity resolution needs admin",
+        "Append-only audit with hash-chain verification"].map((t) => h("li", {}, t)))),
+      h("div", { class: "card" }, h("h3", { class: "card-t" }, "Mocked or out of scope"), h("ul", { class: "crosses" }, ...[
+        "Issuing-authority verification — deterministic mock registry, synthetic outcomes",
+        "Login — fixed demo identities, not a real identity provider",
+        "Image OCR — only when Tesseract is installed; otherwise manual review",
+        "Ruleset — illustrative; real rules must come from authorized AICTE personnel",
+        "No LLM is used; summaries are templated from stored findings",
+        "No final approval or rejection — by design"].map((t) => h("li", {}, t))))));
+}
+
 // ---------------- Router ----------------
+function setNav() {
+  const r = location.hash.startsWith("#/case") ? "cases" : location.hash.replace("#/", "") || "overview";
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === r));
+}
+
 async function route() {
+  hideTip();
+  setNav();
+  window.scrollTo(0, 0);
   const m = location.hash.match(/^#\/case\/(.+)$/);
-  if (m) caseView(decodeURIComponent(m[1])); else dashboard();
+  if (m) caseView(decodeURIComponent(m[1]));
+  else if (location.hash === "#/cases") dashboard();
+  else overview();
 }
 
 async function boot() {
   try { META = await (await fetch("/api/meta")).json(); } catch (e) {
     return render(h("div", { class: "card state err" }, "API unreachable. Is the server running?"));
   }
-  $("#evaldate").textContent = `Evaluation date: ${META.evaluation_date}`;
+  $("#evaldate").textContent = `Evaluation date ${META.evaluation_date}`;
   const sel = $("#user");
-  META.demo_users.forEach((u) => sel.append(h("option", { value: u.token, selected: u.token === token }, `${u.name} (${u.role})`)));
+  META.demo_users.forEach((u) => sel.append(h("option", { value: u.token, selected: u.token === token }, `${u.name} · ${u.role}`)));
   sel.addEventListener("change", () => { token = sel.value; localStorage.setItem("sihv-token", token); route(); });
   window.addEventListener("hashchange", route);
   route();

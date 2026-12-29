@@ -7,20 +7,29 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div class="boundary" role="note">
-  <strong>Decision-support prototype.</strong> Every institution, record, document and authority response is SYNTHETIC.
-  Findings are advisory and evidence-linked; final scrutiny, inspection and decisions rest with authorized AICTE officials.
-</div>
-<header>
-  <h1><a href="#/">Application Validation Workbench</a> <span class="tag">SIH26261 · demo</span></h1>
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">✓</div>
+    <div>
+      <div class="bt">Application Validation Workbench</div>
+      <div class="bs">SIH26261 · decision-support prototype</div>
+    </div>
+  </div>
+  <nav>
+    <a href="#/" data-r="overview">Overview</a>
+    <a href="#/cases" data-r="cases">Case queue</a>
+  </nav>
   <div class="who">
-    <label>Acting as
-      <select id="user"></select>
-    </label>
-    <span id="evaldate" class="muted"></span>
+    <label>Acting as <select id="user"></select></label>
+    <span id="evaldate"></span>
   </div>
 </header>
-<main id="view"><p class="muted">Loading…</p></main>
+<div class="boundary" role="note">
+  <b>Advisory only.</b> Every institution, record, document and authority response is <b>SYNTHETIC</b>.
+  Findings are evidence-linked and subject to authorized human review; scrutiny, inspection and final decisions rest with AICTE officials.
+</div>
+<main id="view"><p class="state">Loading…</p></main>
+<footer>Prototype for Smart India Hackathon problem SIH26261 · illustrative demo ruleset, not official AICTE requirements · no real data</footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 </body>

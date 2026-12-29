@@ -108,3 +108,10 @@ def test_admin_reset_seeds_five_cases(client):
     assert client.post("/api/admin/reset-demo", headers=A).status_code == 200
     ids = [c["id"] for c in client.get("/api/cases", headers=R).json()]
     assert ids == [f"CASE-SYN-00{i}" for i in range(1, 6)]
+
+
+def test_stats_after_seed(client):
+    client.post("/api/admin/reset-demo", headers=A)
+    s = client.get("/api/stats", headers=V).json()
+    assert s["cases"] == 5 and s["documents"] == 23 and len(s["per_case"]) == 5
+    assert s["verification"]["source_unavailable"] == 1 and s["documents_manual_review"] >= 1

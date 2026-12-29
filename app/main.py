@@ -96,6 +96,12 @@ def list_cases(user: User = Depends(current_user)):
         return service.dashboard(c)
 
 
+@app.get("/api/stats")
+def get_stats(user: User = Depends(current_user)):
+    with db.tx() as c:
+        return service.stats(c)
+
+
 @app.post("/api/cases", status_code=201)
 def create_case(body: CaseIn, user: User = Depends(current_user)):
     with db.tx() as c:

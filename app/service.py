@@ -384,3 +384,35 @@ def delete_case(conn: sqlite3.Connection, user: User, case_id: str) -> None:
     for s in stored:
         (settings.upload_dir / s).unlink(missing_ok=True)
     audit.record(conn, user.name, user.role, "case_deleted", case_id, files_removed=len(stored))
+
+
+def stats(conn) -> dict:
+    """Aggregates for the overview page, computed from the latest run of each case."""
+    per_case = []
+    for c in conn.execute("SELECT id, institution_label, last_run_id FROM cases ORDER BY id"):
+        counts = {"pass": 0, "needs_review": 0, "fail": 0, "indicator": 0}
+        for r in conn.execute("SELECT outcome, COUNT(*) n FROM findings WHERE run_id=? GROUP BY outcome",
+                              (c["last_run_id"] or "",)):
+            counts[r["outcome"]] = r["n"]
+        per_case.append({"id": c["id"], "institution": c["institution_label"], **counts})
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    latest = ("SELECT status, COUNT(*) n FROM verifications v WHERE requested_at=(SELECT MAX(requested_at) FROM "
+              "verifications v2 WHERE v2.case_id=v.case_id AND v2.document_id IS v.document_id) GROUP BY status")
+    return {
+        "cases": one("SELECT COUNT(*) FROM cases"),
+        "documents": one("SELECT COUNT(*) FROM documents"),
+        "documents_manual_review": one("SELECT COUNT(*) FROM documents WHERE processing_status<>'accepted'"),
+        "fields_extracted": one("SELECT COUNT(*) FROM extracted_fields WHERE ocr_value IS NOT NULL"),
+        "fields_low_confidence": one("SELECT COUNT(*) FROM extracted_fields WHERE ocr_value IS NOT NULL "
+                                     "AND confidence < 0.75"),
+        "fields_corrected": one("SELECT COUNT(*) FROM extracted_fields WHERE corrected_by IS NOT NULL"),
+        "rules_evaluated": one("SELECT COUNT(*) FROM findings f JOIN cases c ON c.last_run_id=f.run_id "
+                               "WHERE f.kind='compliance'"),
+        "open_for_review": one("SELECT COUNT(*) FROM findings f JOIN cases c ON c.last_run_id=f.run_id "
+                               "WHERE f.review_status='open'"),
+        "anomaly_indicators": one("SELECT COUNT(*) FROM findings f JOIN cases c ON c.last_run_id=f.run_id "
+                                  "WHERE f.kind='anomaly'"),
+        "verification": {r["status"]: r["n"] for r in conn.execute(latest)},
+        "audit_events": one("SELECT COUNT(*) FROM audit_events"),
+        "per_case": per_case,
+    }
