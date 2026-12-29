@@ -10,6 +10,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
     monkeypatch.setattr(settings, "evaluation_date", "2026-12-29")
     monkeypatch.setattr(settings, "demo_mode", True)
+    monkeypatch.setattr(settings, "auto_seed", False)
     rules.load_all.cache_clear()
     db.init_db()
     yield
@@ -25,3 +26,4 @@ def client():
 R = {"X-Demo-Token": "demo-reviewer-token"}
 A = {"X-Demo-Token": "demo-admin-token"}
 V = {"X-Demo-Token": "demo-viewer-token"}
+

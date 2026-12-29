@@ -18,6 +18,11 @@ app = FastAPI(title="SIH26261 Application Validation Workbench (prototype, decis
 @app.on_event("startup")
 def _startup() -> None:
     db.init_db()
+    if settings.demo_mode and settings.auto_seed:
+        with db.tx() as c:
+            empty = c.execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 0
+        if empty:
+            seed.reset_and_seed()
 
 
 @app.middleware("http")

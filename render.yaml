@@ -4,8 +4,8 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    # Free-plan disk is ephemeral: the synthetic demo data is reseeded on every start.
-    startCommand: python -m app.seed && python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # Free-plan disk is ephemeral: the synthetic demo data is reseeded on every start (app seeds an empty DB).
+    startCommand: python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/meta
     envVars:
       - key: PYTHON_VERSION

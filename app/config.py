@@ -21,6 +21,8 @@ class Settings:
     low_confidence: float = 0.75
     # Demo mode enables seeded demo identities and the mock issuer provider.
     demo_mode: bool = os.environ.get("SIHV_DEMO_MODE", "1") != "0"
+    # Seed the synthetic demo cases at startup when the database is empty.
+    auto_seed: bool = os.environ.get("SIHV_AUTO_SEED", "1") != "0"
     # Fixed evaluation date makes the demo reproducible; unset = today.
     evaluation_date: str | None = os.environ.get("SIHV_EVALUATION_DATE")
 
