@@ -1,97 +1,181 @@
-# SIH 26261 Synthetic Application Assurance Workbench
+# SIH26261 — Application Validation & Review Workbench (prototype)
 
-Demo-ready prototype for the SIH problem statement **“AI-Powered Application Validation, Document Authentication and Regulatory Compliance Verification.”** This application contains only synthetic records and illustrative rules. It is not an AICTE integration and must not be used for statutory decisions.
+**Problem statement:** SIH26261 — *AI-Powered Application Validation, Document Authentication and Regulatory
+Compliance Verification* · AICTE · Regulation Bureau · Smart Automation · Software.
 
-## Implemented prototype
+> **Decision-support boundary.** This workbench helps *authorized reviewers* with preliminary checks. It surfaces
+> evidence-linked findings and organises human review. It **does not** approve, reject or make any statutory
+> decision; there is deliberately no approve/reject action. Regulatory scrutiny, inspection and final decisions
+> rest with authorized AICTE officials.
+>
+> **All data is synthetic.** Every institution, record, document and issuing-authority response in this repository
+> is invented and labelled `SYNTHETIC`/`DEMO`. The ruleset is **illustrative only** and is *not* a statement of
+> current AICTE requirements.
 
-- Synthetic case dashboard with category, status, reviewer, date, and finding filters.
-- Seeded cases showing pass, expired, pending verification, manual-review, and clean outcomes.
-- Case detail pages with findings, evidence references, rule versions, reviewer actions, and audit history.
-- Private file uploads outside the public web root, with 10 MB limits and SHA-256 hashes.
-- Duplicate-hash anomaly indicators.
-- Versioned illustrative checklist data.
-- Mock synthetic authority verification provider.
-- Reviewer and demo-administrator role headers, server-side route checks, and append-only audit events.
-- Local SQLite persistence with seed/reset behavior.
+Self-contained FastAPI + SQLite app. It does not use any LLM or external API.
 
-OCR, live authority verification, and real AICTE policy are intentionally unavailable. Uploaded PDFs/images can be stored and listed, but the demo does not claim OCR extraction. A future OCR provider can be added behind a modular adapter.
+## Quick start
 
-## Run locally
+Requirements: Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/).
 
-Requirements: Python 3.11+ on Windows.
-
-```powershell
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
+```bash
+git clone https://github.com/Assrar2007/sih-26261-ai-assurance-workbench.git
+cd sih-26261-ai-assurance-workbench
+uv sync                                         # installs fastapi, uvicorn, pypdf, pillow (+ dev: pytest, ruff)
+SIHV_EVALUATION_DATE=2026-12-29 uv run python -m app.seed   # wipe data/ and seed 5 synthetic cases
+SIHV_EVALUATION_DATE=2026-12-29 uv run uvicorn app.main:app --port 8765
+# open http://localhost:8765
 ```
 
-Open `http://127.0.0.1:8000`.
+PowerShell: `$env:SIHV_EVALUATION_DATE="2026-12-29"` before the same commands. The fixed evaluation date keeps
+expiry results reproducible; leave it unset to evaluate against today.
 
-The SQLite database is at `data/demo.db`. Uploaded files are in `private_uploads/`, outside static/public paths. Reset the demo by stopping the server and deleting `data/demo.db` and `private_uploads/`; restart to reseed.
+**Demo identities** (demo mode only, chosen from the "Acting as" dropdown; sent as `X-Demo-Token`):
+
+| Token | User | Role | Can |
+|---|---|---|---|
+| `demo-viewer-token` | viewer.demo | viewer | read only |
+| `demo-reviewer-token` | reviewer.demo | reviewer | create cases, upload, run checks/verification, correct fields, review actions |
+| `demo-reviewer2-token` | reviewer2.demo | reviewer | same |
+| `demo-admin-token` | admin.demo | admin | all of the above + resolve high-severity failures, assign, delete case, reset demo |
+
+These are *not* an authentication scheme: they are fixed demo tokens. Permissions are enforced on the server
+(`app/auth.py`, `require()` in every service function), not only hidden in the UI. Setting `SIHV_DEMO_MODE=0`
+disables the demo identities and the mock verifier; there is no real identity provider yet.
 
 ## Deploy to Render
 
-This repository includes a Render Blueprint in `render.yaml`.
+`render.yaml` is a Render Blueprint: **New → Blueprint**, connect this repository, select `main`, **Apply**.
+Each start reseeds the five synthetic cases (the free plan has no persistent disk, so uploads and reviewer actions
+are lost on restart). `SIHV_EVALUATION_DATE` is pinned so expiry results match the demo script. The demo tokens
+are public by design; do not upload real documents to a hosted demo.
 
-1. In Render, choose **New → Blueprint** and connect `Assrar2007/sih-26261-ai-assurance-workbench`.
-2. Select the `main` branch and leave the Blueprint path as `render.yaml`.
-3. Review the `sih-26261-ai-assurance-workbench` web service and click **Apply**.
-4. After deployment, open the service URL shown in Render.
-
-The included configuration uses Render's free web-service plan. Its local SQLite database and uploaded files are ephemeral and can be lost when the service restarts or redeploys. This is suitable for a temporary synthetic demo, not durable or production storage; use persistent storage and a managed database for lasting deployments.
+Without uv: `pip install -r requirements.txt`, then `python -m app.seed` and `python -m uvicorn app.main:app`.
 
 ## Architecture
 
-```text
-Browser
-  -> Static HTML/CSS/JavaScript
-  -> FastAPI routes
-       -> SQLite persistence
-       -> private file storage + SHA-256
-       -> deterministic rule/findings tables
-       -> mock verification adapter
-       -> append-only audit events
+```
+static/            Vanilla-JS reviewer UI (renders all data via textContent; strict CSP)
+app/main.py        FastAPI routes, security headers
+app/service.py     Case workflow: create → upload → extract → checks → verify → review; audit on every write
+app/rules.py       Versioned ruleset loader + selection by category/effective date
+rules/*.json       Illustrative demo rulesets v1.0.0 and v1.1.0 (document types, field labels, checks)
+app/documents.py   Upload safety: size, extension, declared type, magic bytes, parse, encryption, active content
+app/ocr.py         Pluggable text providers (PDF text layer; optional Tesseract) + rule-driven field extraction
+app/validation.py  Deterministic checks (compliance findings) and anomaly indicators, kept separate
+app/verification.py Issuer verification adapter interface + deterministic MOCK provider
+app/audit.py       Append-only audit table with SHA-256 hash chain
+app/db.py          SQLite schema (data/sihv.db)
+app/seed.py        Demo reset + 5 synthetic cases; app/synthetic.py generates the labelled PDFs/images
+scripts/evaluate.py Metrics on labelled synthetic cases
 ```
 
-Business rules are stored in the `rules` table. The UI calls API routes and never bypasses server authorization. Private document downloads are protected and resolved through storage paths rather than public URLs.
+**Implemented (real code paths):** upload validation and hashing, PDF text-layer extraction with page, excerpt
+and approximate bounding box, configurable deterministic checks, duplicate hash/reference detection, reviewer
+workflow with server-side roles, field correction preserving the original OCR value, audit hash chain, and a
+template-based summary grounded only in stored findings.
 
-## Security and privacy
+**Mocked / not implemented:** issuing-authority verification (`MockIssuerProvider` reads
+`mock_data/issuer_registry.json`, and every result is prefixed `[SYNTHETIC]`); demo identities. There is **no
+live AICTE or issuer integration**, and no portal is ever scraped. A live adapter would implement
+`VerificationProvider.verify()` only once official documentation, authorization and credentials exist. No LLM is
+used, and the summary generator never changes a result.
 
-- Synthetic and anonymized demo data only.
-- Public routes expose no private file URLs.
-- File extension, MIME type, size, empty-file, and safe-filename checks are enforced.
-- Uploaded filenames and extracted content are treated as untrusted.
-- The demo accepts `X-Demo-Role: reviewer` or `administrator`; mutations are checked server-side.
-- Audit events are append-only in application behavior. The log is not cryptographically tamper-proof.
-- Configure production secret handling and retention in deployment; this prototype does not contain credentials.
+**Image OCR:** `TesseractProvider` activates only if `pytesseract` (`uv sync --extra ocr`) and the `tesseract`
+binary are installed. Without them, image documents that need text extraction are routed to **manual review**,
+and infrastructure photos only get observable quality indicators (resolution, capture-time metadata). No
+computer-vision model judges infrastructure compliance.
 
-## Demo script (3–5 minutes)
+## Case lifecycle
 
-1. Open the dashboard and explain that every case and person is synthetic.
-2. Open `CASE-SYN-001`.
-3. Point out the expired certificate finding and verification-pending finding.
-4. Use Mark reviewed or Escalate with a required reason.
-5. Run the mock authority provider and select a synthetic unavailable or mismatch outcome.
-6. Open `CASE-SYN-002` to show infrastructure manual review.
-7. Upload a PDF/image and show private storage metadata and duplicate detection if repeated.
-8. Open the rule catalog and state that it is illustrative, not official policy.
+1. Create a case (category → ruleset version pinned at creation; label auto-tagged `[SYNTHETIC]`).
+2. Upload documents per document type. The upload is rejected (HTTP 415, audited) for an unsupported extension,
+   a type mismatch, failed magic bytes, an empty file or more than 10 MB. These go to **manual review** rather than
+   passing: corrupt, encrypted or >50-page PDFs; PDFs with active-content markers (`/JavaScript`, `/Launch`, …);
+   undecodable or oversized images; and documents with no text layer or no OCR provider.
+3. Fields configured for that document type are extracted, each with a confidence and evidence (page, excerpt,
+   approximate bbox). An exact label gives 0.95 confidence and an alternate label 0.60. Values under 0.75 are never
+   auto-checked; they produce a *needs review* finding until a reviewer corrects or confirms them.
+4. **Run checks:** `document_present`, `field_required`, `format`, `not_expired`, `match_form`, `match_across`,
+   `image_quality`. Every finding records its kind, outcome, severity, rule ID and version, ruleset version, a
+   plain-language reason, the target, evidence, the next step and its review status.
+5. **Anomaly indicators** (separate kind, outcome `indicator`) include duplicate SHA-256 across or within cases,
+   a reference number reused in a different file, active-content markers, editor metadata, and a missing capture
+   time. Each is worded as a prompt for investigation, never proof. There is no single risk score.
+6. **Mock verification** produces `verified`, `mismatch`, `expired`, `pending`, `source_unavailable` or
+   `manual_review_required`, with provider, authority, reference, and request and response timestamps.
+7. **Reviewer actions:** resolve, request evidence, escalate or acknowledge, each with a mandatory reason.
+   Resolving a high-severity *fail* needs the admin role. A case-level review (preliminary review complete, request
+   evidence, escalate, recommend inspection) can only be marked complete with no open findings.
+8. **Audit timeline** per case records actor, role, timestamp, action, ruleset, finding and details.
 
-## Testing
+## Rule configuration
 
-```powershell
-python -m pytest -q
+The rulesets are `rules/demo_ruleset_<version>.json`. Each defines `ruleset_id`, `version`, `effective_from`,
+`source` (with an explicit disclaimer), `document_types` (accepted formats, field labels and alternate labels,
+verification mapping) and `categories → rules[]` (`id`, `description`, `required`, `accepted_doc_types`, `checks`,
+`version`). A new case uses the newest version effective on the evaluation date unless one is chosen explicitly.
+The report and checklist tabs show the rule source and version. **Real rules must be supplied or approved by
+authorized AICTE personnel**; the demo rules (registration number format, an 800×600 photo threshold, and so on)
+are invented for illustration.
+
+## Privacy, security, retention
+
+- Uploads are stored as random `*.bin` names under `data/uploads/`, outside `static/`. They are served only
+  through an authenticated endpoint with `Content-Security-Policy: sandbox`. Display names are sanitised, and the
+  storage path is checked to stay inside the upload directory.
+- Document content is never executed, and links or QR payloads inside documents are never fetched. Extracted text
+  is treated as untrusted data and rendered via `textContent`. The app logs no document contents (uvicorn access
+  logs record paths only).
+- No data leaves the machine. No optional external provider is wired in.
+- **Retention:** everything lives in `data/` (gitignored). `python -m app.seed` or *Reset demo data* (admin)
+  deletes the whole folder. `DELETE /api/cases/{id}` (admin) removes the case's files and rows but keeps its audit
+  events, which never contain document content.
+- **Audit integrity:** SQLite triggers refuse UPDATE and DELETE on `audit_events`, and each row carries a SHA-256
+  hash chained to the previous one (*Check hash chain* in the audit tab). This makes casual edits *detectable*. It
+  is **not tamper-proof**: someone with write access to the database file can drop the triggers and rebuild the
+  chain.
+
+## Tests and checks
+
+```bash
+uv run pytest -q          # 41 tests
+uv run ruff check .
+uv run python -m scripts.evaluate
 ```
 
-The tests cover seeded data, rule version selection, expired findings, duplicate hashes, upload rejection, required reviewer reasons, role checks, audit actions, and mock verification statuses.
+The tests cover rule selection and versioning; expiry boundary, format, missing-document, mismatch,
+low-confidence and unreadable cases; the photo threshold; duplicate hash detection across cases; OCR failure
+routing; all six verification statuses; server-side role enforcement; upload rejection, size limits, path
+traversal and encrypted, corrupt or active-content PDFs; field-correction provenance; audit event creation;
+append-only triggers; and hash-chain tamper detection.
 
-## Synthetic evaluation
+### Measured metrics (synthetic only)
 
-The seed set is not a benchmark for real-world performance. There are no labeled OCR examples currently shipped, so extraction precision/recall is not claimed. The deterministic seeded validation outcomes can be used as labeled synthetic examples for local rule checks. Anomaly precision/recall and OCR metrics must be reported only after separate labeled test fixtures are created and withheld from tuning.
+`scripts/evaluate.py` on the 5 seed cases (23 synthetic documents, hand-labelled in `mock_data/labels.json`),
+evaluation date 2026-12-29:
 
-## Limitations and future work
+| Metric | Result |
+|---|---|
+| Field extraction exact match (19 labelled fields) | 19/19 |
+| Flag precision at (case, rule) level | 15/15 |
+| Flag recall at (case, rule) level | 15/15 |
+| Average `run_checks` time per case | ~2–3 ms |
+| Seed + process all cases | ~0.3 s |
+| Unavailable provider behaviour | `source_unavailable`, routed to review |
 
-- OCR provider, searchable-PDF extraction, and bounding boxes are future integrations.
-- No live AICTE or issuing-authority portal is connected.
-- No final compliance or statutory approval automation.
-- Human inspection remains required for infrastructure evidence.
-- SQLite is appropriate for local demo use; PostgreSQL and object storage are migration targets.
+These numbers say **nothing about real-world performance**. The synthetic PDFs come from the same label templates
+the extractor looks for, so perfect scores are expected. Real scanned documents, varied layouts and OCR noise
+would need a properly labelled, authorized dataset.
+
+## Known limitations
+
+- Extraction is label-based on PDF text layers. Scanned PDFs and images need Tesseract, which was not installed or
+  tested here. Bounding boxes from the text layer are approximate.
+- The ruleset, registry and labels are invented. There is no real AICTE rule content.
+- Demo-token "auth", single SQLite file, no multi-user concurrency hardening, no malware/AV scanning.
+- Infrastructure image checks are limited to resolution and metadata indicators.
+
+## 3–5 minute demo walkthrough
+
+See [docs/DEMO.md](docs/DEMO.md).

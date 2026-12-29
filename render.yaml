@@ -4,8 +4,13 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /
+    # Free-plan disk is ephemeral: the synthetic demo data is reseeded on every start.
+    startCommand: python -m app.seed && python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/meta
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
+      - key: SIHV_EVALUATION_DATE
+        value: "2026-12-29"
+      - key: SIHV_DEMO_MODE
+        value: "1"
